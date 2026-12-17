@@ -1,3 +1,4 @@
+
 exports.handler = async (event) => {
   if (event.httpMethod !== "POST") {
     return {
@@ -15,8 +16,11 @@ exports.handler = async (event) => {
   } = process.env;
 
   if (
-    !GITHUB_TOKEN || !GITHUB_OWNER || !GITHUB_REPO ||
-    !GITHUB_BRANCH || !ADMIN_PASSWORD
+    !GITHUB_TOKEN ||
+    !GITHUB_OWNER ||
+    !GITHUB_REPO ||
+    !GITHUB_BRANCH ||
+    !ADMIN_PASSWORD
   ) {
     return {
       statusCode: 500,
@@ -35,14 +39,18 @@ exports.handler = async (event) => {
     ) {
       return {
         statusCode: 401,
-        body: JSON.stringify({ error: "Contraseña incorrecta" })
+        body: JSON.stringify({
+          error: "Contraseña incorrecta"
+        })
       };
     }
 
     if (!Array.isArray(body.levels)) {
       return {
         statusCode: 400,
-        body: JSON.stringify({ error: "Lista de niveles inválida" })
+        body: JSON.stringify({
+          error: "Lista de niveles inválida"
+        })
       };
     }
 
@@ -51,28 +59,36 @@ exports.handler = async (event) => {
       `/${encodeURIComponent(GITHUB_REPO)}/contents/levels.json`;
 
     const headers = {
-      "Authorization": `Bearer ${GITHUB_TOKEN}`,
-      "Accept": "application/vnd.github+json",
+      Authorization: `Bearer ${GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
       "Content-Type": "application/json"
     };
 
+    // Consultar el archivo actual en GitHub
     const current = await fetch(
       `${api}?ref=${encodeURIComponent(GITHUB_BRANCH)}`,
       { headers }
     );
 
     if (!current.ok) {
-      throw new Error("No se pudo consultar levels.json en GitHub");
+      const githubError = await current.json();
+      throw new Error(
+        `Error consultando GitHub (${current.status}): ${
+          githubError.message || "Error desconocido"
+        }`
+      );
     }
 
     const file = await current.json();
 
+    // Preparar el nuevo contenido
     const content = Buffer.from(
       JSON.stringify({ levels: body.levels }, null, 2),
       "utf8"
     ).toString("base64");
 
+    // Guardar los niveles en GitHub
     const saved = await fetch(api, {
       method: "PUT",
       headers,
@@ -85,23 +101,40 @@ exports.handler = async (event) => {
     });
 
     if (!saved.ok) {
-      throw new Error("GitHub rechazó la actualización");
+      const githubError = await saved.json();
+
+      throw new Error(
+        `GitHub rechazó la actualización (${saved.status}): ${
+          githubError.message || "Error desconocido"
+        }`
+      );
     }
+
+    const result = await saved.json();
 
     return {
       statusCode: 200,
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
         success: true,
-        message: "Niveles guardados en GitHub"
+        message: "Niveles guardados en GitHub",
+        commit: result.commit?.sha || null
       })
     };
+
   } catch (error) {
-    console.error(error.message);
+    console.error("Error publicando niveles:", error);
 
     return {
       statusCode: 500,
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
-        error: "No se pudieron publicar los niveles"
+        error: "No se pudieron publicar los niveles",
+        details: error.message
       })
     };
   }
